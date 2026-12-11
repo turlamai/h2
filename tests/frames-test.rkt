@@ -60,14 +60,14 @@
   (define block (bytes #x82 #x86))
   (define f (make-headers-frame 1 block #:end-stream #t #:pad-length 4))
   (define bs (frame->bytes f))
-  (check-equal? (bytes-ref bs 4) #x09)              ; END_STREAM | PADDED
+  (check-equal? (bytes-ref bs 4) #x0D)              ; END_STREAM | END_HEADERS | PADDED
   (define-values (f2 _) (bytes->frame bs 0))
   (check-equal? (bytes-ref (frame-payload f2) 0) 4) ; pad length prefix
   (check-equal? (headers-block->bytes (frame-payload f2)) block)
   ;; unpadded roundtrip: no PADDED flag, payload IS the block
   (define f3 (make-headers-frame 1 block))
   (check-equal? (frame-payload f3) block)
-  (check-equal? (bytes-ref (frame->bytes f3) 4) #x01))
+  (check-equal? (bytes-ref (frame->bytes f3) 4) #x05))
 
 (test-case "stream id keeps 31 bits"
   (define f (make-headers-frame #x7FFFFFFF (bytes #x82)))
@@ -77,3 +77,15 @@
 (test-case "connection preface"
   (check-equal? connection-preface
                 #"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
+
+(test-case "reserved stream bit ignored on receive"
+  (define-values (f next) (bytes->frame (bytes 0 0 0 0 0 #x80 0 0 1) 0))
+  (check-equal? (frame-stream-id f) 1)
+  (check-equal? next 9))
+
+(test-case "malformed SETTINGS payload rejected"
+  (for ([n (in-range 1 6)])
+    (check-exn exn:fail:contract? (lambda () (settings-payload->list (make-bytes n))))))
+
+(test-case "complete HEADERS without END_STREAM still ends header block"
+  (check-equal? (frame-flags (make-headers-frame 1 #"" #:end-stream #f)) #x04))
