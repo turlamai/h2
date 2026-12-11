@@ -1,7 +1,9 @@
 #lang racket/base
 (require "frames.rkt")
 (provide read-h2-frame write-h2-frame! start-h2-client!
-         h2-control-reply)
+         h2-control-reply
+         make-h2-peer-settings h2-peer-settings? h2-peer-setting
+         h2-apply-peer-settings)
 
 ;; Blocking port I/O; caller owns transport, deadlines and synchronization.
 ;; Bound the payload before allocating or reading it.
@@ -53,3 +55,38 @@
        (error 'h2-control-reply "invalid PING frame"))
      (and (not ack?) (frame 8 ping-frame 1 0 payload))]
     [else #f]))
+
+;; Immutable peer settings. Apply the entire frame before exposing a new
+;; snapshot; repeated identifiers are processed in wire order.
+(struct h2-peer-settings (values) #:transparent)
+(define (make-h2-peer-settings)
+  (h2-peer-settings (hasheqv 1 4096 3 #f 4 65535 5 16384 6 #f)))
+(define (h2-peer-setting settings id)
+  (hash-ref (h2-peer-settings-values settings) id #f))
+
+;; Client-side only: a server MUST NOT send SETTINGS_ENABLE_PUSH.
+;; Unknown identifiers are ignored. This function does not adjust existing
+;; stream windows; the caller must apply the INITIAL_WINDOW_SIZE delta.
+(define (h2-apply-peer-settings settings f)
+  (unless (= (frame-type f) settings-frame)
+    (raise-argument-error 'h2-apply-peer-settings "SETTINGS frame" f))
+  (define reply (h2-control-reply f))
+  (if (not reply)
+      settings
+      (h2-peer-settings
+       (for/fold ([values (h2-peer-settings-values settings)])
+                 ([p (in-list (settings-payload->list (frame-payload f)))])
+         (define id (car p))
+         (define value (cdr p))
+         (case id
+           [(2) (error 'h2-apply-peer-settings "server sent ENABLE_PUSH")]
+           [(4)
+            (unless (<= value #x7fffffff)
+              (error 'h2-apply-peer-settings "invalid INITIAL_WINDOW_SIZE"))
+            (hash-set values id value)]
+           [(5)
+            (unless (<= 16384 value #xffffff)
+              (error 'h2-apply-peer-settings "invalid MAX_FRAME_SIZE"))
+            (hash-set values id value)]
+           [(1 3 6) (hash-set values id value)]
+           [else values])))))
