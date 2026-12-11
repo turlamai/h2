@@ -29,3 +29,26 @@
                  (frame 6 settings-frame 1 0 (make-bytes 6))
                  (frame 7 ping-frame 0 0 (make-bytes 7)))])
     (check-exn exn:fail? (lambda () (h2-control-reply f)))))
+
+(test-case "peer SETTINGS defaults and ordered updates"
+  (define initial (make-h2-peer-settings))
+  (check-equal? (h2-peer-setting initial 4) 65535)
+  (check-equal? (h2-peer-setting initial 5) 16384)
+  (define next (h2-apply-peer-settings initial
+                  (make-settings-frame (list (cons 4 10) (cons 4 20)
+                                             (cons 5 32768) (cons 99 1)))))
+  (check-equal? (h2-peer-setting next 4) 20)
+  (check-equal? (h2-peer-setting next 5) 32768)
+  (check-false (h2-peer-setting next 99))
+  (check-equal? (h2-peer-setting initial 4) 65535)
+  (check-eq? (h2-apply-peer-settings next (frame 0 settings-frame 1 0 #"")) next))
+
+(test-case "invalid peer SETTINGS never modify existing snapshot"
+  (define initial (make-h2-peer-settings))
+  (for ([bad (list (cons 2 0) (cons 4 #x80000000)
+                   (cons 5 16383) (cons 5 #x1000000))])
+    (check-exn exn:fail?
+               (lambda ()
+                 (h2-apply-peer-settings initial
+                   (make-settings-frame (list (cons 4 7) bad)))))
+    (check-equal? (h2-peer-setting initial 4) 65535)))
