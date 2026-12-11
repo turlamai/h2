@@ -112,7 +112,7 @@
   (define len (uint24 bstr pos))
   (define type (bytes-ref bstr (+ pos 3)))
   (define flags (bytes-ref bstr (+ pos 4)))
-  (define sid (uint32 bstr (+ pos 5)))
+  (define sid (bitwise-and (uint32 bstr (+ pos 5)) #x7FFFFFFF))
   (define payload (subbytes bstr (+ pos 9) (+ pos 9 len)))
   (values (frame len type flags sid payload)
           (+ pos 9 len)))
@@ -135,6 +135,8 @@
     (bytes-set! b (add1 i) (bitwise-and v #xFF))))
 
 (define (settings-payload->list payload)
+  (unless (zero? (remainder (bytes-length payload) 6))
+    (raise-argument-error 'settings-payload->list "payload length divisible by six" payload))
   (for/list ([i (in-range (quotient (bytes-length payload) 6))])
     (cons (+ (* (bytes-ref payload (* i 6)) 256)
              (bytes-ref payload (+ (* i 6) 1)))
@@ -174,7 +176,8 @@
           p)
         block))
   (define flags
-    (bitwise-ior (if end-stream #x01 0)          ; END_STREAM
+    (bitwise-ior #x04                          ; END_HEADERS (complete block)
+                 (if end-stream #x01 0)          ; END_STREAM
                  (if padded? #x08 0)))           ; PADDED
   (frame (bytes-length payload) headers-frame* flags
          (bitwise-and stream-id #x7FFFFFFF) payload))
